@@ -5,6 +5,9 @@ public enum BodyType { Sphere, Cube, Cylinder }
 /// <summary>
 /// Un corp fizic. Sfera foloseste Bounding Sphere (Half = (r,r,r)).
 /// Cubul si cilindrul folosesc AABB (Half = semi-dimensiunile pe fiecare axa).
+/// Folosit atat de implementarea pe CPU cat si de implementarea pe GPU:
+/// ambele citesc/scriu in instante PhysicsBody; GPU doar face un pachet temporar
+/// de bytes pentru compute buffer, apoi scrie rezultatul inapoi aici.
 /// Campurile sunt publice (nu proprietati) ca sa se poata scrie Pos[axa] = ...
 /// </summary>
 public class PhysicsBody

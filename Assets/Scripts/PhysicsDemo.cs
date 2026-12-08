@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using Gpu;
 using UnityEngine;
-using Random = UnityEngine.Random;
 
 /// <summary>
-/// Pune acest script pe un GameObject gol din scena.
-/// Creeaza cutia, spawneaza obiecte, ruleaza fizica pe CPU si afiseaza FPS + timp fizica.
-/// Taste: 1 = sfera, 2 = cub, 3 = cilindru (cate 10), R = impuls aleator, C = sterge tot.
+/// Creeaza cutia, spawneaza obiecte si ruleaza fizica fie pe CPU (Prototip 1),
+/// fie pe GPU printr-un Compute Shader (Prototip 2), afisand FPS + timp fizica.
+/// Taste: Alpha1 = sfera, Alpha2 = cub, Alpha3 = cilindru (cate 10), R = impuls
+/// aleator, C = sterge tot, F1 = ruleaza pe CPU, F2 = ruleaza pe GPU.
 /// </summary>
 public class PhysicsDemo : MonoBehaviour
 {
@@ -21,7 +22,11 @@ public class PhysicsDemo : MonoBehaviour
     [Header("Materiale (optional)")]
     public Material sphereMat, cubeMat, cylinderMat, wallMat;
 
-    PhysicsWorld world = new PhysicsWorld();
+    readonly PhysicsSettings settings = new PhysicsSettings();
+    IBodySpawner spawner;
+    IPhysicsSimulation cpuSim;
+    // IPhysicsSimulation gpuSim;
+    IPhysicsSimulation active;
     const float FixedDt = 1f / 60f; // un pas fix pe cadru (ca sa se vada costul fizicii)
 
     Stopwatch sw = new Stopwatch();
@@ -30,8 +35,16 @@ public class PhysicsDemo : MonoBehaviour
 
     void Start()
     {
-        world.BoxMin = new Vector3(-boxSize.x / 2f, 0f, -boxSize.z / 2f);
-        world.BoxMax = new Vector3(boxSize.x / 2f, boxSize.y, boxSize.z / 2f);
+        settings.BoxMin = new Vector3(-boxSize.x / 2f, 0f, -boxSize.z / 2f);
+        settings.BoxMax = new Vector3(boxSize.x / 2f, boxSize.y, boxSize.z / 2f);
+        settings.Restitution = restitution;
+        settings.Friction = friction;
+        settings.WallFriction = wallFriction;
+
+        spawner = new BodySpawner(settings, sphereMat, cubeMat, cylinderMat);
+        cpuSim = new CpuPhysicsSimulation(settings);
+        active = cpuSim;
+
         BuildBoxVisuals();
 
         Camera cam = Camera.main;
@@ -46,21 +59,21 @@ public class PhysicsDemo : MonoBehaviour
     void Update()
     {
         // setari live
-        world.Restitution = restitution;
-        world.Friction = friction;
-        world.WallFriction = wallFriction;
+        settings.Restitution = restitution;
+        settings.Friction = friction;
+        settings.WallFriction = wallFriction;
 
         HandleKeys();
 
         // --- fizica, cronometrata ---
         sw.Restart();
-        world.Step(FixedDt);
+        active.Step(FixedDt);
         sw.Stop();
         float ms = (float)sw.Elapsed.TotalMilliseconds;
         physicsMs = Mathf.Lerp(physicsMs, ms, 0.05f);
 
         // --- sincronizare vizuala ---
-        var bodies = world.Bodies;
+        var bodies = active.Bodies;
         for (int i = 0; i < bodies.Count; i++)
         {
             PhysicsBody b = bodies[i];
@@ -70,28 +83,49 @@ public class PhysicsDemo : MonoBehaviour
         fps = Mathf.Lerp(fps, 1f / Mathf.Max(Time.unscaledDeltaTime, 1e-5f), 0.05f);
     }
 
+    void OnDestroy()
+    {
+        cpuSim?.Dispose();
+        // gpuSim?.Dispose();
+    }
+
     // ------------------------------------------------------------------
     void HandleKeys()
     {
         if (Input.GetKeyDown(KeyCode.Alpha1)) SpawnMany(BodyType.Sphere, 10);
         if (Input.GetKeyDown(KeyCode.Alpha2)) SpawnMany(BodyType.Cube, 10);
         if (Input.GetKeyDown(KeyCode.Alpha3)) SpawnMany(BodyType.Cylinder, 10);
-        if (Input.GetKeyDown(KeyCode.R)) world.Kick(kickSpeed);
+        if (Input.GetKeyDown(KeyCode.R)) active.Kick(kickSpeed);
         if (Input.GetKeyDown(KeyCode.C)) ClearAll();
+        if (Input.GetKeyDown(KeyCode.F1)) SwitchTo(cpuSim);
+        // if (Input.GetKeyDown(KeyCode.F2)) SwitchTo(gpuSim);
+    }
+
+    void SwitchTo(IPhysicsSimulation sim)
+    {
+        if (active == sim) return;
+        ClearAll();
+        active = sim;
     }
 
     void OnGUI()
     {
-        GUILayout.BeginArea(new Rect(10, 10, 330, 520), GUI.skin.box);
-        GUILayout.Label("FPS: " + fps.ToString("F1") + "   |   Fizica CPU: " + physicsMs.ToString("F2") + " ms");
-        GUILayout.Label("Obiecte: " + world.Bodies.Count + "  (adormite: " + world.SleepingCount + ")");
+        GUILayout.BeginArea(new Rect(10, 10, 340, 560), GUI.skin.box);
+        GUILayout.Label("Mod activ: " + active.Name);
+        GUILayout.Label("FPS: " + fps.ToString("F1") + "   |   Fizica: " + physicsMs.ToString("F2") + " ms");
+        GUILayout.Label("Obiecte: " + active.Bodies.Count + "  (adormite: " + active.SleepingCount + ")");
+
+        GUILayout.Space(6);
+        GUILayout.Label("Procesare fizica");
+        if (GUILayout.Button("CPU [F1]")) SwitchTo(cpuSim);
+        // if (GUILayout.Button("GPU - Compute Shader [F2]")) SwitchTo(gpuSim);
 
         GUILayout.Space(6);
         GUILayout.Label("Mod 1 - generare manuala");
         if (GUILayout.Button("+10 Sfere   [1]")) SpawnMany(BodyType.Sphere, 10);
         if (GUILayout.Button("+10 Cuburi  [2]")) SpawnMany(BodyType.Cube, 10);
         if (GUILayout.Button("+10 Cilindri [3]")) SpawnMany(BodyType.Cylinder, 10);
-        if (GUILayout.Button("Impuls aleator (trezeste scena) [R]")) world.Kick(kickSpeed);
+        if (GUILayout.Button("Impuls aleator (trezeste scena) [R]")) active.Kick(kickSpeed);
         if (GUILayout.Button("Sterge tot [C]")) ClearAll();
 
         GUILayout.Space(6);
@@ -113,70 +147,14 @@ public class PhysicsDemo : MonoBehaviour
 
     void ClearAll()
     {
-        foreach (var b in world.Bodies) if (b.Visual != null) Destroy(b.Visual.gameObject);
-        world.Bodies.Clear();
+        foreach (var b in active.Bodies) if (b.Visual != null) Destroy(b.Visual.gameObject);
+        cpuSim.Clear();
+        // gpuSim.Clear();
     }
 
     void SpawnMany(BodyType t, int count)
     {
-        for (int i = 0; i < count; i++) Spawn(t);
-    }
-
-    void Spawn(BodyType t)
-    {
-        PhysicsBody b = new PhysicsBody { Type = t };
-        PrimitiveType prim;
-        Vector3 scale;
-        float volume;
-        Material mat;
-
-        float r = Random.Range(0.25f, 0.5f);
-        switch (t)
-        {
-            case BodyType.Sphere:
-                b.Radius = r;
-                b.Half = new Vector3(r, r, r);
-                prim = PrimitiveType.Sphere;
-                scale = Vector3.one * (2f * r);
-                volume = 4f / 3f * Mathf.PI * r * r * r;
-                mat = sphereMat;
-                break;
-            case BodyType.Cube:
-                b.Half = new Vector3(r, r, r);
-                prim = PrimitiveType.Cube;
-                scale = Vector3.one * (2f * r);
-                volume = 8f * r * r * r;
-                mat = cubeMat;
-                break;
-            default: // Cylinder: aproximat cu AABB (bounding volume)
-                float hh = Random.Range(0.3f, 0.7f);
-                b.Half = new Vector3(r, hh, r);
-                prim = PrimitiveType.Cylinder;           // Unity: inaltime 2, raza 0.5
-                scale = new Vector3(2f * r, hh, 2f * r);
-                volume = Mathf.PI * r * r * 2f * hh;
-                mat = cylinderMat;
-                break;
-        }
-        b.InvMass = 1f / volume; // densitate = 1
-
-        // pozitie + viteza + directie aleatoare
-        b.Pos = new Vector3(
-            Random.Range(world.BoxMin.x + b.Half.x, world.BoxMax.x - b.Half.x),
-            Random.Range(world.BoxMin.y + b.Half.y, world.BoxMax.y - b.Half.y),
-            Random.Range(world.BoxMin.z + b.Half.z, world.BoxMax.z - b.Half.z));
-        b.Vel = Random.onUnitSphere * Random.Range(1f, 6f);
-
-        GameObject go = GameObject.CreatePrimitive(prim);
-        Destroy(go.GetComponent<Collider>());            // NU folosim fizica Unity
-        go.transform.SetParent(transform, false);
-        go.transform.localScale = scale;
-        go.transform.position = b.Pos;
-        Renderer rend = go.GetComponent<Renderer>();
-        if (mat != null) rend.sharedMaterial = mat;
-        else rend.material.color = Color.HSVToRGB(Random.value, 0.6f, 0.95f);
-        b.Visual = go.transform;
-
-        world.Bodies.Add(b);
+        for (int i = 0; i < count; i++) active.AddBody(spawner.Spawn(t, transform));
     }
 
     // ------------------------------------------------------------------
