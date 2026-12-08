@@ -1,0 +1,171 @@
+// narrow phase + collision response (impuls + frecare Coulomb).
+//
+// Jacobi, all-pairs: fiecare thread "i" parcurge toate celelalte corpuri
+// (O(n^2)) si acumuleaza doar propria sa jumatate din corectie/impuls/frecare
+// intr-un buffer de iesire separat (_BodiesOut).
+// Perechea (j,i) e rezolvata independent de thread-ul j, care isi scrie
+// propria jumatate in slotul lui.
+#pragma kernel CollideCS
+
+struct BodyData
+{
+    float3 pos; float pad0;
+    float3 vel; float pad1;
+    float3 half; float radius;
+    float invMass; int type; int sleeping; int sleepTimer;
+};
+
+StructuredBuffer<BodyData>   _BodiesIn;
+RWStructuredBuffer<BodyData> _BodiesOut;
+uint  _Count;
+float _Restitution;
+float _Friction;
+
+#define WAKE_SPEED              1.0
+#define RESTITUTION_THRESHOLD   0.5
+#define SLOP                    0.005
+#define CORRECTION_PERCENT      0.8
+#define MAX_CORRECTION          0.2
+
+// ---------------------------------------------------------------------------
+// Narrow phase (identic matematic cu CpuNarrowPhase). Normala n: de la a catre b.
+// ---------------------------------------------------------------------------
+bool SphereSphereF(float3 posA, float radiusA, float3 posB, float radiusB, out float3 n, out float pen)
+{
+    float3 d = posB - posA;
+    float r = radiusA + radiusB;
+    float d2 = dot(d, d);
+    n = float3(0, 1, 0); pen = 0;
+    if (d2 >= r * r) return false;
+    float dist = sqrt(d2);
+    n = dist > 1e-6 ? d / dist : float3(0, 1, 0);
+    pen = r - dist;
+    return true;
+}
+
+bool SphereBoxF(float3 sPos, float sRadius, float3 boxPos, float3 boxHalf, out float3 n, out float pen)
+{
+    float3 local = sPos - boxPos;
+    float3 h = boxHalf;
+    float3 closest = clamp(local, -h, h);
+    float3 diff = local - closest;
+    float d2 = dot(diff, diff);
+    n = float3(0, 1, 0); pen = 0;
+    if (d2 > sRadius * sRadius) return false;
+
+    if (d2 > 1e-8)
+    {
+        float dist = sqrt(d2);
+        n = -diff / dist;
+        pen = sRadius - dist;
+    }
+    else
+    {
+        float dx = h.x - abs(local.x);
+        float dy = h.y - abs(local.y);
+        float dz = h.z - abs(local.z);
+        float3 outDir; float m;
+        if (dx <= dy && dx <= dz) { m = dx; outDir = float3(sign(local.x), 0, 0); }
+        else if (dy <= dz)        { m = dy; outDir = float3(0, sign(local.y), 0); }
+        else                      { m = dz; outDir = float3(0, 0, sign(local.z)); }
+        n = -outDir;
+        pen = sRadius + m;
+    }
+    return true;
+}
+
+bool BoxBoxF(float3 posA, float3 halfA, float3 posB, float3 halfB, out float3 n, out float pen)
+{
+    float3 d = posB - posA;
+    float ox = halfA.x + halfB.x - abs(d.x);
+    float oy = halfA.y + halfB.y - abs(d.y);
+    float oz = halfA.z + halfB.z - abs(d.z);
+    n = float3(0, 1, 0); pen = 0;
+    if (ox <= 0 || oy <= 0 || oz <= 0) return false;
+
+    if (ox <= oy && ox <= oz) { pen = ox; n = float3(d.x >= 0 ? 1 : -1, 0, 0); }
+    else if (oy <= oz)        { pen = oy; n = float3(0, d.y >= 0 ? 1 : -1, 0); }
+    else                      { pen = oz; n = float3(0, 0, d.z >= 0 ? 1 : -1); }
+    return true;
+}
+
+bool Contact(BodyData a, BodyData b, out float3 n, out float pen)
+{
+    n = float3(0, 1, 0); pen = 0;
+    bool aSphere = a.type == 0;
+    bool bSphere = b.type == 0;
+    if (aSphere && bSphere) return SphereSphereF(a.pos, a.radius, b.pos, b.radius, n, pen);
+    if (aSphere) return SphereBoxF(a.pos, a.radius, b.pos, b.half, n, pen);
+    if (bSphere)
+    {
+        bool hit = SphereBoxF(b.pos, b.radius, a.pos, a.half, n, pen);
+        n = -n;
+        return hit;
+    }
+    return BoxBoxF(a.pos, a.half, b.pos, b.half, n, pen);
+}
+
+// ---------------------------------------------------------------------------
+[numthreads(64, 1, 1)]
+void CollideCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _Count) return;
+
+    BodyData self = _BodiesIn[i];
+    float3 pos = self.pos;
+    float3 vel = self.vel;
+    int sleeping = self.sleeping;
+
+    for (uint j = 0; j < _Count; j++)
+    {
+        if (j == i) continue;
+        BodyData other = _BodiesIn[j];
+        if (sleeping != 0 && other.sleeping != 0) continue;
+
+        BodyData selfSnapshot = self;
+        selfSnapshot.pos = pos; // folosim pozitia "vie" (progresiv actualizata in bucla)
+
+        float3 n; float pen;
+        if (!Contact(selfSnapshot, other, n, pen)) continue;
+
+        float3 rv = other.vel - vel;
+        float vn = dot(rv, n);
+        if (-vn > WAKE_SPEED) sleeping = 0;
+
+        float ima = (sleeping != 0) ? 0.0 : self.invMass;
+        float imb = (other.sleeping != 0) ? 0.0 : other.invMass;
+        float sum = ima + imb;
+        if (sum <= 0.0) continue;
+
+        float corr = min(max(pen - SLOP, 0.0) / sum * CORRECTION_PERCENT, MAX_CORRECTION);
+        pos -= n * (corr * ima);
+
+        if (vn > 0.0) continue; // se departeaza deja
+
+        float e = (-vn < RESTITUTION_THRESHOLD) ? 0.0 : _Restitution;
+        float jImp = -(1.0 + e) * vn / sum;
+        float3 impulse = jImp * n;
+        vel -= impulse * ima;
+
+        // frecare Coulomb: foloseste viteza proprie proaspat actualizata vs. viteza
+        // "veche" a celuilalt corp (vezi nota Jacobi din antetul fisierului)
+        float3 rv2 = other.vel - vel;
+        float3 vt = rv2 - dot(rv2, n) * n;
+        float vtm = length(vt);
+        if (vtm > 1e-5)
+        {
+            float3 t = vt / vtm;
+            float jt = -vtm / sum;
+            float maxF = _Friction * jImp;
+            jt = clamp(jt, -maxF, maxF);
+            vel -= t * (jt * ima);
+        }
+    }
+
+    BodyData outBody = self;
+    outBody.pos = pos;
+    outBody.vel = vel;
+    outBody.sleeping = sleeping;
+    _BodiesOut[i] = outBody;
+}

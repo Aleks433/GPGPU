@@ -1,0 +1,37 @@
+// Actualizare stare sleeping.
+// Fiecare thread modifica exclusiv corpul propriu.
+#pragma kernel SleepCS
+
+struct BodyData
+{
+    float3 pos; float pad0;
+    float3 vel; float pad1;
+    float3 half; float radius;
+    float invMass; int type; int sleeping; int sleepTimer;
+};
+
+RWStructuredBuffer<BodyData> _Bodies;
+uint  _Count;
+float _SleepSpeed;
+int   _SleepFrames;
+
+[numthreads(64, 1, 1)]
+void SleepCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _Count) return;
+
+    BodyData b = _Bodies[i];
+    if (b.sleeping != 0) return;
+
+    float thr = _SleepSpeed * _SleepSpeed;
+    float sq = dot(b.vel, b.vel);
+    if (sq < thr)
+    {
+        b.sleepTimer += 1;
+        if (b.sleepTimer > _SleepFrames) { b.sleeping = 1; b.vel = float3(0, 0, 0); }
+    }
+    else b.sleepTimer = 0;
+
+    _Bodies[i] = b;
+}

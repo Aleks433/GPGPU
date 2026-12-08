@@ -1,8 +1,8 @@
 using System.Diagnostics;
-//using Gpu;
-using UnityEngine;
 using Cpu;
-using Core;
+using Gpu;
+using UnityEngine;
+
 /// <summary>
 /// Creeaza cutia, spawneaza obiecte si ruleaza fizica fie pe CPU (Prototip 1),
 /// fie pe GPU printr-un Compute Shader (Prototip 2), afisand FPS + timp fizica.
@@ -23,10 +23,16 @@ public class PhysicsDemo : MonoBehaviour
     [Header("Materiale (optional)")]
     public Material sphereMat, cubeMat, cylinderMat, wallMat;
 
+    [Header("GPU - Compute Shaders")]
+    public ComputeShader integrateShader;
+    public ComputeShader collideShader;
+    public ComputeShader wallsShader;
+    public ComputeShader sleepShader;
+
     readonly PhysicsSettings settings = new PhysicsSettings();
     IBodySpawner spawner;
     IPhysicsSimulation cpuSim;
-    // IPhysicsSimulation gpuSim;
+    IPhysicsSimulation gpuSim;
     IPhysicsSimulation active;
     const float FixedDt = 1f / 60f; // un pas fix pe cadru (ca sa se vada costul fizicii)
 
@@ -44,6 +50,7 @@ public class PhysicsDemo : MonoBehaviour
 
         spawner = new BodySpawner(settings, sphereMat, cubeMat, cylinderMat);
         cpuSim = new CpuPhysicsSimulation(settings);
+        gpuSim = new GpuPhysicsSimulation(settings, integrateShader, collideShader, wallsShader, sleepShader);
         active = cpuSim;
 
         BuildBoxVisuals();
@@ -87,7 +94,7 @@ public class PhysicsDemo : MonoBehaviour
     void OnDestroy()
     {
         cpuSim?.Dispose();
-        // gpuSim?.Dispose();
+        gpuSim?.Dispose();
     }
 
     // ------------------------------------------------------------------
@@ -99,7 +106,7 @@ public class PhysicsDemo : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.R)) active.Kick(kickSpeed);
         if (Input.GetKeyDown(KeyCode.C)) ClearAll();
         if (Input.GetKeyDown(KeyCode.F1)) SwitchTo(cpuSim);
-        // if (Input.GetKeyDown(KeyCode.F2)) SwitchTo(gpuSim);
+        if (Input.GetKeyDown(KeyCode.F2)) SwitchTo(gpuSim);
     }
 
     void SwitchTo(IPhysicsSimulation sim)
@@ -119,7 +126,7 @@ public class PhysicsDemo : MonoBehaviour
         GUILayout.Space(6);
         GUILayout.Label("Procesare fizica");
         if (GUILayout.Button("CPU [F1]")) SwitchTo(cpuSim);
-        // if (GUILayout.Button("GPU - Compute Shader [F2]")) SwitchTo(gpuSim);
+        if (GUILayout.Button("GPU - Compute Shader [F2]")) SwitchTo(gpuSim);
 
         GUILayout.Space(6);
         GUILayout.Label("Mod 1 - generare manuala");
@@ -150,7 +157,7 @@ public class PhysicsDemo : MonoBehaviour
     {
         foreach (var b in active.Bodies) if (b.Visual != null) Destroy(b.Visual.gameObject);
         cpuSim.Clear();
-        // gpuSim.Clear();
+        gpuSim.Clear();
     }
 
     void SpawnMany(BodyType t, int count)

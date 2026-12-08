@@ -1,0 +1,79 @@
+// Coliziune cu peretii cutiei (AABB static, masa infinita).
+// Fiecare thread modifica exclusiv corpul propriu.
+#pragma kernel WallsCS
+
+struct BodyData
+{
+    float3 pos; float pad0;
+    float3 vel; float pad1;
+    float3 half; float radius;
+    float invMass; int type; int sleeping; int sleepTimer;
+};
+
+RWStructuredBuffer<BodyData> _Bodies;
+uint  _Count;
+float3 _BoxMin;
+float3 _BoxMax;
+float _Restitution;
+float _WallFriction;
+
+#define RESTITUTION_THRESHOLD 0.5
+
+void WallHitX(inout BodyData b, float s, float restitution, float wallFriction)
+{
+    float vn = b.vel.x * s;
+    if (vn >= 0.0) return;
+    float e = (-vn < RESTITUTION_THRESHOLD) ? 0.0 : restitution;
+    float dvn = -(1.0 + e) * vn;
+    b.vel.x = s * (-e * vn);
+    float3 vt = b.vel; vt.x = 0.0;
+    float m = length(vt);
+    if (m > 1e-5) b.vel -= vt / m * min(m, wallFriction * dvn);
+}
+
+void WallHitY(inout BodyData b, float s, float restitution, float wallFriction)
+{
+    float vn = b.vel.y * s;
+    if (vn >= 0.0) return;
+    float e = (-vn < RESTITUTION_THRESHOLD) ? 0.0 : restitution;
+    float dvn = -(1.0 + e) * vn;
+    b.vel.y = s * (-e * vn);
+    float3 vt = b.vel; vt.y = 0.0;
+    float m = length(vt);
+    if (m > 1e-5) b.vel -= vt / m * min(m, wallFriction * dvn);
+}
+
+void WallHitZ(inout BodyData b, float s, float restitution, float wallFriction)
+{
+    float vn = b.vel.z * s;
+    if (vn >= 0.0) return;
+    float e = (-vn < RESTITUTION_THRESHOLD) ? 0.0 : restitution;
+    float dvn = -(1.0 + e) * vn;
+    b.vel.z = s * (-e * vn);
+    float3 vt = b.vel; vt.z = 0.0;
+    float m = length(vt);
+    if (m > 1e-5) b.vel -= vt / m * min(m, wallFriction * dvn);
+}
+
+[numthreads(64, 1, 1)]
+void WallsCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _Count) return;
+
+    BodyData b = _Bodies[i];
+
+    float loX = _BoxMin.x + b.half.x, hiX = _BoxMax.x - b.half.x;
+    if (b.pos.x < loX)      { b.pos.x = loX; WallHitX(b, 1.0, _Restitution, _WallFriction); }
+    else if (b.pos.x > hiX) { b.pos.x = hiX; WallHitX(b, -1.0, _Restitution, _WallFriction); }
+
+    float loY = _BoxMin.y + b.half.y, hiY = _BoxMax.y - b.half.y;
+    if (b.pos.y < loY)      { b.pos.y = loY; WallHitY(b, 1.0, _Restitution, _WallFriction); }
+    else if (b.pos.y > hiY) { b.pos.y = hiY; WallHitY(b, -1.0, _Restitution, _WallFriction); }
+
+    float loZ = _BoxMin.z + b.half.z, hiZ = _BoxMax.z - b.half.z;
+    if (b.pos.z < loZ)      { b.pos.z = loZ; WallHitZ(b, 1.0, _Restitution, _WallFriction); }
+    else if (b.pos.z > hiZ) { b.pos.z = hiZ; WallHitZ(b, -1.0, _Restitution, _WallFriction); }
+
+    _Bodies[i] = b;
+}

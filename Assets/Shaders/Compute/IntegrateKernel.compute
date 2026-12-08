@@ -1,0 +1,33 @@
+// Integrare Euler semi-implicit (gravitate + damping + pozitie).
+// Fiecare thread modifica exclusiv corpul propriu.
+#pragma kernel IntegrateCS
+
+struct BodyData
+{
+    float3 pos; float pad0;
+    float3 vel; float pad1;
+    float3 half; float radius;
+    float invMass; int type; int sleeping; int sleepTimer;
+};
+
+RWStructuredBuffer<BodyData> _Bodies;
+float _Dt;
+float3 _Gravity;
+float _Damping;
+uint _Count;
+
+[numthreads(64, 1, 1)]
+void IntegrateCS(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _Count) return;
+
+    BodyData b = _Bodies[i];
+    if (b.sleeping != 0) return;
+
+    b.vel += _Gravity * _Dt;
+    b.vel *= _Damping;
+    b.pos += b.vel * _Dt;
+
+    _Bodies[i] = b;
+}
