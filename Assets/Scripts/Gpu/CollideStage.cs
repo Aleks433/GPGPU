@@ -1,5 +1,5 @@
 using UnityEngine;
-
+using Core;
 namespace Gpu
 {
     /// <summary>

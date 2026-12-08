@@ -470,6 +470,10 @@ MonoBehaviour:
   cubeMat: {fileID: 0}
   cylinderMat: {fileID: 0}
   wallMat: {fileID: 0}
+  integrateShader: {fileID: 7200000, guid: 73e9582abcb14db42916dbd61d8f6b89, type: 3}
+  collideShader: {fileID: 7200000, guid: 1e14e261e9bc5874ab9eddf0050cfe97, type: 3}
+  wallsShader: {fileID: 7200000, guid: 16ac700bb4c0eac4f865b545bb3a9a5e, type: 3}
+  sleepShader: {fileID: 7200000, guid: ada6d96ee56289d4e8f1980e09224934, type: 3}
 --- !u!4 &1920671861
 Transform:
   m_ObjectHideFlags: 0
