@@ -1,3 +1,7 @@
+using UnityEngine;
+using System.Collections.Generic;
+using Core;
+
 namespace Cpu
 {
     /// <summary>
@@ -7,7 +11,7 @@ namespace Cpu
     /// </summary>
     public class CpuPhysicsSimulation : IPhysicsSimulation
     {
-        public static string Name { get { return "CPU"; } }
+        public string Name { get { return "CPU"; } }
 
         public List<PhysicsBody> Bodies { get; } = new List<PhysicsBody>();
 
@@ -63,6 +67,6 @@ namespace Cpu
 
         public void Kick(float speed) => sleep.Kick(Bodies, speed);
 
-        public static void Dispose() { /* CPU nu detine resurse native de eliberat */ }
+        public void Dispose() { /* CPU nu detine resurse native de eliberat */ }
     }
 }

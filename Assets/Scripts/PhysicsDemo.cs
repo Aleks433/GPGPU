@@ -1,7 +1,8 @@
 using System.Diagnostics;
-using Gpu;
+//using Gpu;
 using UnityEngine;
-
+using Cpu;
+using Core;
 /// <summary>
 /// Creeaza cutia, spawneaza obiecte si ruleaza fizica fie pe CPU (Prototip 1),
 /// fie pe GPU printr-un Compute Shader (Prototip 2), afisand FPS + timp fizica.

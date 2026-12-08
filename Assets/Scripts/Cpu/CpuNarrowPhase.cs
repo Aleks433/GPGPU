@@ -1,3 +1,6 @@
+using UnityEngine;
+using Core;
+
 namespace Cpu
 {
     // Normala n pointeaza de la a catre b.

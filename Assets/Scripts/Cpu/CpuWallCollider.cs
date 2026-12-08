@@ -1,3 +1,5 @@
+using UnityEngine;
+using Core;
 namespace Cpu
 {
     /// <summary>
@@ -29,7 +31,7 @@ namespace Cpu
             float vn = b.Vel[ax] * s;
             if (vn >= 0f) return;
 
-            float e = (-vn < settings.RestitutionThreshold) ? 0f : settings.Restitution;
+            float e = (-vn < PhysicsSettings.RestitutionThreshold) ? 0f : settings.Restitution;
             float dvn = -(1f + e) * vn;       // variatia vitezei normale
             b.Vel[ax] = s * (-e * vn);
 

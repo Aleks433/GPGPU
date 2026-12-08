@@ -1,3 +1,7 @@
+using UnityEngine;
+using System;
+using System.Collections.Generic;
+using Core;
 namespace Cpu
 {
     /// <summary>
@@ -6,8 +10,8 @@ namespace Cpu
     /// </summary>
     public class CpuBroadPhase
     {
-        int[] cellOf = [];
-        int[] cellItems = [];
+        int[] cellOf = new int[0];
+        int[] cellItems = new int[0];
         int[] cellStart = new int[1];
         int[] cellFill = new int[1];
         int nx, ny, nz;
